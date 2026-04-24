@@ -2,141 +2,61 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
-	"serverGo/storage"
+	"serverGo/entity"
+	"serverGo/usecase"
 )
 
-func BooksHandler(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		getBooks(w)
-	case http.MethodPost:
-		addBook(w, r)
-	default:
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-	}
+type Handler struct {
+	uc *usecase.Usecase
 }
 
-func BookHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Path[len("/books/"):]
-
-	switch r.Method {
-	case http.MethodGet:
-		getBookByID(w, id)
-	case http.MethodPut:
-		updateBook(w, r, id)
-	case http.MethodDelete:
-		deleteBook(w, id)
-	default:
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-	}
+func NewHandler(uc *usecase.Usecase) *Handler {
+	return &Handler{uc: uc}
 }
 
-func getBooks(w http.ResponseWriter) {
-	storage.Mutex.RLock()
-	defer storage.Mutex.RUnlock()
-
-	var books []storage.Book
-	for _, book := range storage.BookStore {
-		books = append(books, book)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-
-	result, err := json.Marshal(books)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Write(result)
+func (h *Handler) GetBooks(w http.ResponseWriter, r *http.Request) {
+	books := h.uc.GetBooks()
+	json.NewEncoder(w).Encode(books)
 }
 
-func addBook(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer r.Body.Close()
-
-	var book storage.Book
-	if err := json.Unmarshal(body, &book); err != nil {
+func (h *Handler) AddBook(w http.ResponseWriter, r *http.Request) {
+	var book entity.Book
+	if err := json.NewDecoder(r.Body).Decode(&book); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	storage.Mutex.Lock()
-	book.ID = fmt.Sprint(storage.BookId)
-	storage.BookStore[book.ID] = book
-	storage.BookId++
-	storage.Mutex.Unlock()
-
-	w.WriteHeader(http.StatusCreated)
-	result, err := json.Marshal(book)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(result)
+	json.NewDecoder(r.Body).Decode(&book)
+	h.uc.AddBook(book)
+	json.NewEncoder(w).Encode(book)
 }
 
-func getBookByID(w http.ResponseWriter, id string) {
-	storage.Mutex.RLock()
-	book, avail := storage.BookStore[id]
-	storage.Mutex.RUnlock()
-
-	if !avail {
-		http.Error(w, "Book not found", http.StatusNotFound)
+func (h *Handler) GetBookByID(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Path[len("/books/get/"):]
+	book, ok := h.uc.GetBookByID(id)
+	if !ok {
+		http.NotFound(w, r)
 		return
 	}
-	result, err := json.Marshal(book)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(result)
+	json.NewEncoder(w).Encode(book)
 }
 
-func updateBook(w http.ResponseWriter, r *http.Request, id string) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
+func (h *Handler) UpdateBook(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Path[len("/books/update/"):]
+	var book entity.Book
+	if err := json.NewDecoder(r.Body).Decode(&book); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	defer r.Body.Close()
-	var book storage.Book
-	if err := json.Unmarshal(body, &book); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	h.uc.UpdateBook(id, book)
+	json.NewEncoder(w).Encode(book)
+}
 
-	storage.Mutex.Lock()
-	storage.BookStore[id] = book
-	storage.Mutex.Unlock()
-
-	result, err := json.Marshal(book)
-	if err != nil {
+func (h *Handler) DeleteBook(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Path[len("/books/delete/"):]
+	if err := h.uc.DeleteBook(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(result)
-}
-
-func deleteBook(w http.ResponseWriter, id string) {
-	storage.Mutex.Lock()
-	defer storage.Mutex.Unlock()
-
-	if _, avail := storage.BookStore[id]; !avail {
-		http.Error(w, "Не найдено такой книги", http.StatusNotFound)
-		return
-	}
-
-	delete(storage.BookStore, id)
-	w.WriteHeader(http.StatusNoContent)
+	json.NewEncoder(w).Encode(id)
 }
